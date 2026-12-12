@@ -1,6 +1,7 @@
 import { BasePlugin } from '../core/base-plugin.js';
 import { __publicField } from '../core/constants.js';
-import { javDbApi } from '../api/javdb.js';
+import { isJavDbAuthError, javDbApi } from '../api/javdb.js';
+import { openJavDbLogin } from './javdb-login.js';
 import { GM_openInTab } from 'vite-plugin-monkey/dist/client';
 
 class TOP250Plugin extends BasePlugin {
@@ -19,8 +20,7 @@ class TOP250Plugin extends BasePlugin {
             event.preventDefault();
             event.stopPropagation();
             const $target = $(event.target), href = ($target.is("a") ? $target : $target.closest("a")).attr("href");
-            let queryString = href.includes("?") ? href.split("?")[1] : href;
-            const urlParams = new URLSearchParams(queryString);
+            const { searchParams: urlParams } = new URL(href, window.location.origin);
             this.checkLogin(event, urlParams);
         }));
         this.handleTop().then();
@@ -61,6 +61,10 @@ class TOP250Plugin extends BasePlugin {
     async handleTop() {
         if (!window.location.href.includes("/rankings/top")) return;
         const urlParams = new URLSearchParams(window.location.search);
+        if (!localStorage.getItem("jhs_appAuthorization")) {
+            this.checkLogin(null, urlParams);
+            return;
+        }
         let t = urlParams.get("t") || "", type = "all", type_value = "";
         if (/^y\d+$/.test(t)) {
             type = "year";
@@ -78,7 +82,8 @@ class TOP250Plugin extends BasePlugin {
         let loadObj = loading();
         try {
             const res = await javDbApi.top250(type, type_value, page, 50);
-            let successFlag = res.success, message = res.message, action = res.action;
+            if (isJavDbAuthError(res)) throw res;
+            let successFlag = res.success, message = res.message;
             if (1 === successFlag) {
                 let dataList = res.data.movies;
                 if (0 === dataList.length) {
@@ -95,12 +100,13 @@ class TOP250Plugin extends BasePlugin {
                 clog.error(res);
                 $movieBox.html(`<h3>${message}</h3>`);
                 show.error(message);
-                if ("JWTVerificationError" === action) {
-                    await localStorage.removeItem("jhs_appAuthorization");
-                    await this.checkLogin(null, new URLSearchParams(window.location.search));
-                }
             }
         } catch (e) {
+            if (isJavDbAuthError(e)) {
+                localStorage.removeItem("jhs_appAuthorization");
+                this.checkLogin(null, urlParams);
+                return;
+            }
             clog.error("发生错误:", e);
         } finally {
             loadObj.close();
@@ -132,66 +138,19 @@ class TOP250Plugin extends BasePlugin {
             $(".movie-list").html(moviesHtml);
         }));
     }
-    async checkLogin(event, urlParams) {
+    checkLogin(event, urlParams) {
+        const query = urlParams.toString();
+        const url = "/rankings/top" + (query ? "?" + query : "");
+        const newTab = event?.ctrlKey || event?.metaKey;
+        const openRanking = () => {
+            if (newTab) GM_openInTab(window.location.origin + url, { insert: 0 });
+            else window.location.href = url;
+        };
         if (!localStorage.getItem("jhs_appAuthorization")) {
-            show.error("该类别依赖移动端接口，请先完成登录");
-            this.openLoginDialog();
+            openJavDbLogin(openRanking);
             return;
         }
-        let type = "all", type_value = "", t = urlParams.get("t") || "";
-        if (/^y\d+$/.test(t)) {
-            type = "year";
-            type_value = t.substring(1);
-        } else if ("" !== t) {
-            type = "video_type";
-            type_value = t;
-        }
-        let tParam = "year" === type ? `y${type_value}` : "all" === type ? "" : type_value;
-        let url = `/rankings/top${tParam ? `?t=${tParam}` : ""}`;
-        event && (event.ctrlKey || event.metaKey) ? GM_openInTab(window.location.origin + url, {
-            insert: 0
-        }) : window.location.href = url;
-    }
-    openLoginDialog() {
-        layer.open({
-            type: 1,
-            title: "JavDB",
-            closeBtn: 1,
-            area: [ "360px", "auto" ],
-            shadeClose: !1,
-            content: '\n                <div style="padding: 30px; font-family: \'Helvetica Neue\', Arial, sans-serif;">\n                    <div style="margin-bottom: 25px;">\n                        <input type="text" id="username" name="username" \n                            style="width: 100%; padding: 12px 15px; border: 1px solid #e0e0e0; border-radius: 4px; \n                                   box-sizing: border-box; transition: all 0.3s; font-size: 14px;\n                                   background: #f9f9f9; color: #333;"\n                            placeholder="用户名 | 邮箱"\n                            onfocus="this.style.borderColor=\'#4a8bfc\'; this.style.background=\'#fff\'"\n                            onblur="this.style.borderColor=\'#e0e0e0\'; this.style.background=\'#f9f9f9\'">\n                    </div>\n                    \n                    <div style="margin-bottom: 15px;">\n                        <input type="password" id="password" name="password" \n                            style="width: 100%; padding: 12px 15px; border: 1px solid #e0e0e0; border-radius: 4px; \n                                   box-sizing: border-box; transition: all 0.3s; font-size: 14px;\n                                   background: #f9f9f9; color: #333;"\n                            placeholder="密码"\n                            onfocus="this.style.borderColor=\'#4a8bfc\'; this.style.background=\'#fff\'"\n                            onblur="this.style.borderColor=\'#e0e0e0\'; this.style.background=\'#f9f9f9\'">\n                    </div>\n                    \n                    <button id="loginBtn" \n                            style="width: 100%; padding: 12px; background: #4a8bfc; color: white; \n                                   border: none; border-radius: 4px; font-size: 15px; cursor: pointer;\n                                   transition: background 0.3s;"\n                            onmouseover="this.style.background=\'#3a7be0\'"\n                            onmouseout="this.style.background=\'#4a8bfc\'">\n                        登录\n                    </button>\n                </div>\n            ',
-            success: (layero, index) => {
-                $("#loginBtn").click((function() {
-                    const username = $("#username").val(), password = $("#password").val();
-                    if (!username || !password) {
-                        show.error("请输入用户名和密码");
-                        return;
-                    }
-                    let loadObj = loading();
-                    javDbApi.login(username, password).then((async res => {
-                        let success = res.success;
-                        if (0 === success) show.error(res.message); else {
-                            if (1 !== success) {
-                                clog.error("登录失败", res);
-                                throw new Error(res.message);
-                            }
-                            {
-                                let token = res.data.token;
-                                await localStorage.setItem("jhs_appAuthorization", token);
-                                show.ok("登录成功");
-                                layer.close(index);
-                                window.location.href = "/rankings/top";
-                            }
-                        }
-                    })).catch((err => {
-                        clog.error("登录异常:", err);
-                        show.error(err.message);
-                    })).finally((() => {
-                        loadObj.close();
-                    }));
-                }));
-            }
-        });
+        openRanking();
     }
 }
 

@@ -19,6 +19,9 @@ class GmHttp {
         data && Object.keys(data).length > 0 && (body = Object.entries(data).map((([key, value]) => `${key}=${value}`)).join("&"));
         return this.gmRequest("POST", url, body, null, headers);
     }
+    postFormOnce(url, data, headers = {}) {
+        return this.gmRequest("POST", url, data, null, headers, false, { singleAttempt: true });
+    }
     postFileFormData(url, data = {}, headers = {}) {
         headers || (headers = {});
         const boundary = `----WebKitFormBoundary${Math.random().toString(36).substring(2)}`;
@@ -105,20 +108,22 @@ class GmHttp {
         finalBlob.size !== fileSize && clog.warn(`警告：合并后的 Blob 大小 (${finalBlob.size}) 与预期文件大小 (${fileSize}) 不匹配！`);
         return await finalBlob.text();
     }
-    async gmRequest(method, url, data = {}, params = {}, headers = {}, noRedirect = !1) {
+    async gmRequest(method, url, data = {}, params = {}, headers = {}, noRedirect = !1, { singleAttempt = false } = {}) {
         if (params && Object.keys(params).length) {
             const queryString = new URLSearchParams(params).toString();
             url += (url.includes("?") ? "&" : "?") + queryString;
         }
-        const httpTimeout = await storageManager.getSetting("httpTimeout", 5e3), httpRetryCount = await storageManager.getSetting("httpRetryCount", 3);
+        const httpTimeout = await storageManager.getSetting("httpTimeout", 5e3);
         data || (data = void 0);
-        return await utils.retry((() => new Promise(((resolve, reject) => {
-            GM_xmlhttpRequest({
+        let deadline;
+        const send = () => new Promise((resolve, reject) => {
+            const request = GM_xmlhttpRequest({
                 method: method,
                 url: url,
                 headers: headers,
                 timeout: httpTimeout,
                 data: data,
+                ...(singleAttempt && { redirect: "error", anonymous: true }),
                 onload: response => {
                     try {
                         noRedirect && response.finalUrl !== url && reject("请求被重定向了,URL是:" + response.finalUrl);
@@ -132,7 +137,7 @@ class GmHttp {
                                 const errorData = JSON.parse(response.responseText);
                                 reject(errorData);
                             } catch {
-                                reject(new Error(response.responseText || `请求发生错误 ${response.status}`));
+                                reject(new Error((!singleAttempt && response.responseText) || `请求发生错误 ${response.status}`));
                             } else reject(new Error(`请求发生错误 ${response.status}`));
                         }
                     } catch (e) {
@@ -145,9 +150,20 @@ class GmHttp {
                 },
                 ontimeout: () => {
                     reject(new Error("请求超时: " + url));
-                }
+                },
+                onabort: () => reject(new Error("请求已取消")),
             });
-        }))), httpRetryCount);
+            if (singleAttempt) {
+                // Tampermonkey's fetch transport can ignore its native timeout.
+                deadline = setTimeout(() => {
+                    reject(new Error("请求超时: " + url));
+                    request?.abort();
+                }, httpTimeout);
+            }
+        });
+        if (singleAttempt) return send().finally(() => clearTimeout(deadline));
+        const httpRetryCount = await storageManager.getSetting("httpRetryCount", 3);
+        return utils.retry(send, httpRetryCount);
     }
 }
 

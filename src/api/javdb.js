@@ -1,4 +1,13 @@
 const apiUrl = "https://jdforrepam.com/api";
+const authAppFields = {
+    app_channel: "official",
+    app_version: "1.9.28",
+    app_version_number: "10928",
+    platform: "android",
+    system_version: "13",
+    device_model: "Pixel 6",
+    device_name: "Pixel",
+};
 
 function buildSignature() {
     const curr = Math.floor(Date.now() / 1e3), stored_sign = localStorage.getItem("jhs_jdsignature");
@@ -11,6 +20,26 @@ function buildSignature() {
     const sign = `${curr}.lpw6vgqzsp.${md5(`${curr}71cf27bb3c0bcdf207b64abecddc970098c7421ee7203b9cdae54478478a199e7d5a6e1a57691123c1a931c057842fb73ba3b3c83bcd69c17ccf174081e3d8aa`)}`;
     localStorage.setItem("jhs_jdsignature", sign);
     return sign;
+}
+
+function authHeaders() {
+    return {
+        "user-agent": "Dart/3.4 (dart:io)",
+        "accept-language": "zh-TW",
+        jdsignature: buildSignature(),
+    };
+}
+
+function authData(response, fallback) {
+    const success = response?.success;
+    if (success === 1 || success === true || success === "1" || success === "true") {
+        return response.data;
+    }
+    throw new Error(response?.message || fallback);
+}
+
+function isJavDbAuthError(response) {
+    return ["JWTVerificationError", "Unauthorized", "LoginRequired", "TokenInvalid", "TokenExpired"].includes(response?.action);
 }
 
 const javDbApi = {
@@ -101,14 +130,44 @@ const javDbApi = {
         };
         return await gmHttp.get(url, null, headers);
     },
-    login: async (username, password) => {
-        let url = `${apiUrl}/v1/sessions?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}&device_uuid=04b9534d-5118-53de-9f87-2ddded77111e&device_name=iPhone&device_model=iPhone&platform=ios&system_version=17.4&app_version=official&app_version_number=1.9.29&app_channel=official`, headers = {
-            "user-agent": "Dart/3.5 (dart:io)",
-            "accept-language": "zh-TW",
-            "content-type": "multipart/form-data; boundary=--dio-boundary-2210433284",
-            jdsignature: await buildSignature()
+    fetchLoginCaptcha: async () => {
+        const startedAt = Date.now();
+        let deviceId = localStorage.getItem("jhs_appDeviceId");
+        if (!deviceId) {
+            deviceId = crypto.randomUUID();
+            localStorage.setItem("jhs_appDeviceId", deviceId);
+        }
+        const form = new URLSearchParams({ ...authAppFields, device_uuid: deviceId });
+        const response = await gmHttp.postFormOnce(`${apiUrl}/v1/auth/captcha`, form.toString(), {
+            ...authHeaders(),
+            "Content-Type": "application/x-www-form-urlencoded",
+        });
+        const data = authData(response, "获取验证码失败");
+        const expiresIn = Number(data?.expires_in);
+        if (data?.captcha_type !== "image" || typeof data.captcha_key !== "string" || !data.captcha_key
+            || typeof data.image !== "string" || !data.image || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+            throw new Error("验证码响应无效");
+        }
+        return { key: data.captcha_key, image: data.image, expiresAt: startedAt + expiresIn * 1000, deviceId };
+    },
+    login: async (username, password, challenge, captcha) => {
+        const form = new FormData();
+        const fields = {
+            ...authAppFields,
+            app_version: "official",
+            app_version_number: "1.9.43",
+            device_uuid: challenge.deviceId,
+            username,
+            password,
+            captcha_key: challenge.key,
+            captcha,
         };
-        return await gmHttp.post(url, null, headers);
+        for (const [key, value] of Object.entries(fields)) form.set(key, value);
+        const response = await gmHttp.postFormOnce(`${apiUrl}/v1/sessions`, form, authHeaders());
+        const data = authData(response, "登录失败");
+        const token = [data?.token, data?.access_token].find(value => typeof value === "string" && value.trim());
+        if (!token) throw new Error("登录响应未返回凭据");
+        return token.trim();
     },
     top250: async (type = "all", type_value = "", page = 1, limit = 40) => {
         let url = `${apiUrl}/v1/movies/top?start_rank=1&type=${type}&type_value=${type_value}&ignore_watched=false&page=${page}&limit=${limit}`, headers = {
@@ -130,4 +189,4 @@ const javDbApi = {
     }
 };
 
-export { javDbApi, buildSignature, apiUrl };
+export { javDbApi, buildSignature, apiUrl, isJavDbAuthError };
