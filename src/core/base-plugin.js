@@ -1,5 +1,7 @@
 import { __publicField } from './constants.js';
 
+const JAVDB_NUMBER_ROW = ".movie-panel-info .panel-block.first-block";
+
 class BasePlugin {
     constructor() {
         __publicField(this, "pluginManager", null);
@@ -36,7 +38,10 @@ class BasePlugin {
     getPageInfo() {
         let carNum2, url, actress, actors, publishTime, currentHref2 = window.location.href;
         if (isJavDb) {
-            carNum2 = $('a[title="複製番號"]').attr("data-clipboard-text");
+            const $numberRow = $(JAVDB_NUMBER_ROW).first();
+            carNum2 = $numberRow.find("[data-clipboard-text]").attr("data-clipboard-text")?.trim()
+                || $numberRow.find(".value").first().text().trim()
+                || undefined;
             url = currentHref2.split("?")[0].split("#")[0];
             actress = $(".female").prev().map(((i, el) => $(el).text())).get().join(" ");
             actors = $(".male").prev().map(((i, el) => $(el).text())).get().join(" ");
@@ -193,4 +198,4 @@ class BasePlugin {
     }
 }
 
-export { BasePlugin };
+export { BasePlugin, JAVDB_NUMBER_ROW };

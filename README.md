@@ -12,13 +12,13 @@
 
 ### 一键安装
 
-[![Install](https://img.shields.io/badge/点击安装-JHS--enhance.user.js-brightgreen)](https://github.com/fireinrain/JHS-enhance/releases/latest/download/jhs-enhance.user.js)
+[![Install](https://img.shields.io/badge/点击安装-JHS--enhance.user.js-brightgreen)](https://github.com/sexyHuang/JHS-enhance/releases/latest/download/jhs-enhance.user.js)
 
 > 点击上方按钮，Tampermonkey 会自动弹出安装提示。安装后脚本会自动更新（Tampermonkey 默认每天检查一次更新）。
 
 ### 手动安装
 
-1. 从 [Releases](https://github.com/fireinrain/JHS-enhance/releases) 页面下载最新 `jhs-enhance.user.js`
+1. 从 [Releases](https://github.com/sexyHuang/JHS-enhance/releases) 页面下载最新 `jhs-enhance.user.js`
 2. 打开 Tampermonkey 管理面板 → 拖入文件安装
 
 ---

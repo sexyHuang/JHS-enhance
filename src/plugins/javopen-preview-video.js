@@ -1,4 +1,4 @@
-import {BasePlugin} from '../core/base-plugin.js';
+import {BasePlugin, JAVDB_NUMBER_ROW} from '../core/base-plugin.js';
 import {__publicField, isJavBus, isJavDb, qualityOptions} from '../core/constants.js';
 import {isM3U8Url, attachHlsToVideo, destroyHls, loadHlsLibrary, getHlsClass} from '../lib/hls-runtime.js';
 import {getTrailer} from '../api/dmmrsc.js';
@@ -94,7 +94,9 @@ class JavopenPreviewVideoPlugin extends BasePlugin {
         let $target = null;
 
         if (isJavDb) {
-            $target = $('a[title="複製番號"]');
+            const $numberRow = $(JAVDB_NUMBER_ROW).first();
+            $target = $numberRow.find("[data-clipboard-text]").first();
+            if (!$target.length) $target = $numberRow.find(".value").first();
         } else if (isJavBus) {
             const headerSpans = document.querySelectorAll("span.header");
             for (const span of headerSpans) {
